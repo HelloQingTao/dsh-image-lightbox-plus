@@ -1,0 +1,9 @@
+# dsh-image-lightbox-plus bundle for DeepSeek Harness.
+# Inserted into the profile's composition when this bundle is installed
+# (`dsh plugin --profile web add link:/path/to/dsh-image-lightbox-plus`).
+# The host half is inert; the dshClient half re-registers the four image
+# gallery slots at a lower priority so its enhanced viewer shadows the shipped
+# one without editing the host.
+- insert:
+    - id: image-lightbox-plus
+      name: dsh-image-lightbox-plus
