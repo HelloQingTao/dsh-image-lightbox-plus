@@ -325,6 +325,34 @@ export function apply(ctx: ClientContext): () => void {
     const target = event.target as Element | null
     if (target === null || typeof target.closest !== 'function') return
 
+    // Composer (input box) attachments: the pending attachment thumbnail is a
+    // plain <img> inside a <button>, and it sits outside the conversation
+    // scroll, so the in-chat path never sees it. Take it over here as well so
+    // pasting an image and clicking the thumbnail opens the same viewer before
+    // sending. `conversation.input.attachments` is a stable host slot name.
+    const composerSlot = target.closest('[data-slot="conversation.input.attachments"]') as HTMLElement | null
+    if (composerSlot !== null) {
+      const thumb = (target.closest('img') as HTMLImageElement | null)
+        ?? (target.closest('button')?.querySelector('img') as HTMLImageElement | null)
+      const thumbUrl = thumb === null ? '' : (thumb.currentSrc || thumb.src)
+      if (thumb !== null && thumbUrl !== '') {
+        event.preventDefault()
+        event.stopPropagation()
+        ;(event as unknown as { stopImmediatePropagation?: () => void }).stopImmediatePropagation?.()
+        const items: GalleryItem[] = []
+        let index = 0
+        for (const img of Array.from(composerSlot.querySelectorAll<HTMLImageElement>('img'))) {
+          const url = img.currentSrc || img.src
+          if (url === '') continue
+          if (img === thumb) index = items.length
+          items.push({ url, label: img.getAttribute('alt') ?? '' })
+        }
+        if (items.length === 0) items.push({ url: thumbUrl, label: thumb.getAttribute('alt') ?? '' })
+        openStandalone(items, index)
+        return
+      }
+    }
+
     // Queue-row thumbnails (the composer queue dock) are plain <img>, not
     // <button>. Take them over too, so queued image attachments open the same
     // zoom / pan / copy / download viewer as in-chat images. `data-queue-dock`
