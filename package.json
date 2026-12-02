@@ -19,7 +19,8 @@
     "cordis.patch.yml",
     "README.md",
     "LICENSE",
-    "docs/images"
+    "docs/images",
+    "docs"
   ],
   "publishConfig": {
     "access": "public"
