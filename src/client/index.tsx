@@ -385,6 +385,43 @@ export function apply(ctx: ClientContext): () => void {
       }
     }
 
+    // Bare <img> inside a rendered Markdown surface. The ```markdown fence
+    // preview (dsh-markdown-fence) and the right-hand .md document preview
+    // render their Markdown with the host renderer but *without* a
+    // MarkdownDelegateProvider, so an image there is a plain <img> with no
+    // wrapping <button> — the button-based paths above never see it and a click
+    // does nothing. Take it over here so zoom / pan / copy / download work in
+    // those surfaces too. Skip images that are buttons (handled above), are
+    // links, live in the viewer itself, or are the right-pane image preview
+    // (that pane has its own floating pill).
+    if (target.closest('button') === null) {
+      const bareImg = (target instanceof HTMLImageElement ? target : target.closest('img')) as HTMLImageElement | null
+      if (bareImg !== null && bareImg.closest('.dsh-ilp-backdrop, .dsh-ilp-portal, .dsh-ilp-pins, [data-image-preview]') === null) {
+        const rect = bareImg.getBoundingClientRect()
+        const firstUrl = bareImg.currentSrc || bareImg.src
+        const surface = bareImg.closest('.dsh-mf-body, [class*="markdown"], [data-markdown-variant]') as HTMLElement | null
+        if (surface !== null && firstUrl !== '' && bareImg.closest('a') === null && rect.width >= 16 && rect.height >= 16) {
+          event.preventDefault()
+          event.stopPropagation()
+          ;(event as unknown as { stopImmediatePropagation?: () => void }).stopImmediatePropagation?.()
+          // Collect the other plain images of the same Markdown block so the
+          // filmstrip and ←/→ cycle across them.
+          const items: GalleryItem[] = []
+          let index = 0
+          for (const img of Array.from(surface.querySelectorAll<HTMLImageElement>('img'))) {
+            const url = img.currentSrc || img.src
+            if (url === '') continue
+            if (img !== bareImg && (img.closest('button') !== null || img.closest('a') !== null)) continue
+            if (img === bareImg) index = items.length
+            items.push({ url, label: img.getAttribute('alt') ?? '' })
+          }
+          if (items.length === 0) items.push({ url: firstUrl, label: bareImg.getAttribute('alt') ?? '' })
+          openStandalone(items, index)
+          return
+        }
+      }
+    }
+
     const button = target.closest('button') as HTMLElement | null
     if (button === null) return
     const kind = classifyImageButton(button)
