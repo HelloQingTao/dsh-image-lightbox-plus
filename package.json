@@ -79,6 +79,7 @@
   "scripts": {
     "build": "tsdown",
     "watch": "tsdown --watch",
+    "check": "tsdown",
     "prepublishOnly": "npm run build"
   },
   "dsh": {

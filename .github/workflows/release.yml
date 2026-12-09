@@ -1,51 +1,38 @@
-# Release: 打 tag 即发到 npm，全程不存任何凭据。
-#
-# 认证走 npm trusted publishing（OIDC）：npmjs.com 上的包条目登记了本仓库与
-# 本 workflow 文件名，GitHub 为这次运行签发 OIDC token，registry 换回短期发布
-# 凭据。不落盘任何 secret，且因为是公开仓库发布公开包，provenance 自动生成。
-#
-# 本文件名是那份契约的一部分：改名、或把包挪到别的仓库，发布都会失效，直到
-# npmjs.com 上那条 trusted publisher 被删除并按新信息重建。
+# 打 tag 即发到 npm，全程零凭据（OIDC trusted publishing）。
+# 前置（每个包只配一次）：npmjs.com → 包页面 /access → Trusted Publishers 添加 GitHub Actions。
+# 要点：GitHub-hosted runner；permissions 需 id-token: write；npm publish 不要加 --provenance。
 name: Release
 
 on:
   push:
     tags: ['v*']
-  # 手动重跑（用于某次偶发失败后重试）。已上架的版本无法重复发布，所以只有
-  # 该 tag 自身那次还没成功时才有意义。
-  workflow_dispatch:
+  workflow_dispatch: # 手动重跑；版本已存在的 tag 重跑仍会失败
 
 permissions:
   contents: read
-  id-token: write # npm 用它换发布凭据的 OIDC token
+  id-token: write # 关键：OIDC token 换发布凭据
 
 jobs:
   release:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-latest # 必须 GitHub-hosted runner，self-hosted 不支持
     steps:
       - uses: actions/checkout@v6
-
       - uses: pnpm/action-setup@v4
-        with:
-          version: 10
-
+        with: { version: 12.5.1 }
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
           registry-url: 'https://registry.npmjs.org'
-
-      # tag 名必须等于 v + package.json 的 version，否则会以错误版本发布。
-      - name: tag 与 package.json 一致
+          package-manager-cache: false # 发版不能吃缓存
+      - run: pnpm install --frozen-lockfile
+      # tag 与 package.json 不一致会发错版本，先拦
+      - name: The tag and package.json must agree
         run: |
           declared="v$(node -p "require('./package.json').version")"
           if [ "$declared" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::tag $GITHUB_REF_NAME 与 package.json ($declared) 不一致"
+            echo "::error::tag $GITHUB_REF_NAME does not match package.json ($declared)"
             exit 1
           fi
-
-      # lib/ 是构建产物（.gitignore 忽略），必须先装依赖再构建，否则包里没有 lib。
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm run build
-
-      # 不要加 --provenance：trusted publishing 会自动生成 attestation。
-      - run: npm publish
+      # lib/ 不入库（.gitignore 忽略），必须在这里构建产出；check = 构建质量门
+      - run: pnpm check
+      - run: npm publish # 不要加 --provenance，trusted publishing 自动生成

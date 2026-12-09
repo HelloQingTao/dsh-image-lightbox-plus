@@ -33,12 +33,12 @@ dsh plugin --profile <profile> add dsh-image-lightbox-plus
 
 ## 设置
 
-Settings → Cockpit → **More plugins**（或独立分组）。
+设置页左侧分区 **「图片预览增强」**（自带独立分区；若装了 Cockpit，则归入「增强插件」分组）。
 
 ## 兼容性
 
 - DSH: `>=0.2.0-rc.2 <0.3.0`
-- Node: `>=20`
+- Node: `^22.19.0 || >=24.0.0`
 - 平台: Web
 
 ## 许可证
