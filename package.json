@@ -25,6 +25,11 @@
   "publishConfig": {
     "access": "public"
   },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/HelloQingTao/dsh-image-lightbox-plus.git"
+  },
+  "homepage": "https://github.com/HelloQingTao/dsh-image-lightbox-plus#readme",
   "license": "SEE LICENSE IN LICENSE",
   "keywords": [
     "dsh",
@@ -73,7 +78,8 @@
   },
   "scripts": {
     "build": "tsdown",
-    "watch": "tsdown --watch"
+    "watch": "tsdown --watch",
+    "prepublishOnly": "npm run build"
   },
   "dsh": {
     "bundle": {
