@@ -6,13 +6,23 @@
 
 ## English
 
-Conversation image lightbox: zoom, switch, copy, download and pin images.
+A real image viewer for DSH conversations: zoom in to read small screenshots, flip through images in one place, and pin them as context references while you chat.
 
 ### Preview
 
 ![Image viewer: zoom, bottom filmstrip and toolbar](docs/images/lightbox.webp)
 
 *Image viewer: zoom, bottom filmstrip and toolbar*
+
+### The problem it solves
+
+Viewing a conversation image in DSH used to be painful:
+
+- **No zoom** — conversation images couldn't be enlarged, so small or detailed screenshots were hard to make out.
+- **One at a time** — you had to open an image, close it, then open the next; there was no quick way to flip through them.
+- **Right-panel images couldn't zoom** — opening one from the right sidebar only gave you the full view, with no zoom.
+
+This plugin fixes all three, and adds pinning: any image opens into a full viewer with zoom / fit / 100%; a bottom filmstrip flips through every image of a message; and you can pin an image onto the conversation as a reference to compare against while you keep chatting.
 
 ### Install
 
@@ -22,15 +32,15 @@ dsh plugin --profile <profile> add dsh-image-lightbox-plus
 
 ### Features
 
-- Click any conversation image to open the lightbox
-- Zoom, fit to window, reset to 100%
-- Switch between multiple images with the bottom filmstrip
-- Copy, download, pin to session / pin from clipboard
-- Input-box attachments are supported too
+- Open any image into a zoomable viewer — zoom in/out, fit to window, reset to 100%
+- Flip through all images of a message with the bottom filmstrip — no more opening and closing one by one
+- Copy or download the current image
+- Pin an image onto the conversation as a reference, for side-by-side comparison
+- Works for input-box attachments and images opened from the right panel too
 
 ### Pin on the conversation
 
-Right-click any image in a conversation and choose "Pin on conversation"; the image is then fixed onto the conversation surface as a reference. You can drag it, zoom it with the wheel, and crop it proportionally by dragging the edges. It stays after a refresh, and you can pin several at once.
+Right-click any image in a conversation and choose "Pin on conversation"; the image is then fixed onto the conversation surface as a reference. You can drag it, zoom it with the wheel, and crop it proportionally by dragging the edges. It stays after a refresh, and you can pin several at once. Handy when you want to keep a screenshot in sight while you keep chatting — comparing it against the conversation as you go.
 
 Right-click an empty area of the conversation to pin an image straight from the clipboard.
 
@@ -56,13 +66,23 @@ For resale licensing or commercial cooperation, contact the author at hellocta@f
 
 ## 中文
 
-会话图片灯箱：缩放、切换、复制、下载与钉图。
+给 DSH 会话的图片一个真正的查看器：小图能放大看清、多图一处连翻、还能把图钉在会话上随时对照上下文。
 
 ### 功能预览
 
 ![图片查看器：缩放、底部胶片条与工具栏](docs/images/lightbox.webp)
 
 *图片查看器：缩放、底部胶片条与工具栏*
+
+### 解决的痛点
+
+在 DSH 里看会话图片，以前挺难受的：
+
+- **不能缩放** —— 会话里的图片放不大，小图、细节截图看不清。
+- **只能一张一张看** —— 看一张得点开、再关掉，才能看下一张，没法快速连翻。
+- **右侧栏的图也放不大** —— 从右侧栏点开图片只有全图，不能缩放。
+
+本插件把这三件事都解决了，还多了「钉图」：点开任意图片就是完整查看器，可缩放、适应窗口、100%；底部胶片条一屏连着切换同一消息里的多张图；还能把图片钉在会话上当参考，边聊边对照。
 
 ### 安装
 
@@ -72,16 +92,16 @@ dsh plugin --profile <profile> add dsh-image-lightbox-plus
 
 ### 功能
 
-- 点击会话图片打开灯箱
-- 缩放、适应窗口、100%
-- 多图切换与底部胶片条
-- 复制、下载、钉图/钉剪贴板
-- 输入框附件同样支持
+- 点开任意图片即是可缩放查看器 —— 放大/缩小、适应窗口、100%
+- 底部胶片条连着切换同一消息的多张图，不用再一张张开、关
+- 复制、下载当前图片
+- 把图片钉在会话上当参考，随时对照对比
+- 输入框附件、右侧栏打开的图片同样支持
 
 ### 钉在会话上
 
 在会话里右键任意图片，菜单里选「钉在会话上」，这张图就会固定到会话表面当参考：
-可以拖动、滚轮缩放、拖边框等比裁剪，刷新后仍在，还支持同时钉多张。
+可以拖动、滚轮缩放、拖边框等比裁剪，刷新后仍在，还支持同时钉多张。钉住的图会一直留在会话里，方便一边看一边对照上下文（比如对着截图里的报错继续追问）。
 
 会话空白处右键，则可以把剪贴板里的图片直接钉到会话上。
 
