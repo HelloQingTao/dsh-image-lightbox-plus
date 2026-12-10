@@ -52,7 +52,7 @@ The settings sidebar section **"Image preview enhancements"** (its own section; 
 
 ### Compatibility
 
-- DSH: `>=0.2.0-rc.2 <0.3.0`
+- DSH: `>=0.2.0-rc.2`
 - Node: `^22.19.0 || >=24.0.0`
 - Platform: Web
 
@@ -113,7 +113,7 @@ dsh plugin --profile <profile> add dsh-image-lightbox-plus
 
 ### 兼容性
 
-- DSH: `>=0.2.0-rc.2 <0.3.0`
+- DSH: `>=0.2.0-rc.2`
 - Node: `^22.19.0 || >=24.0.0`
 - 平台: Web
 
