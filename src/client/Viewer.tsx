@@ -122,13 +122,49 @@ function singleFit(dim: { width: number; height: number }): { width: number; hei
   }
 }
 
-/** Build the original-byte source for copy / download. */
-function actionSource(item: GalleryItem): FileActionSource {
+/**
+ * Build the original-byte source for copy (and as a download fallback).
+ *
+ * The display URL of a conversation image is a renderer-scoped `blob:` URL.
+ * We fetch the bytes once so callers get a stable Blob plus a `read()` callback
+ * (the host's copy path reads through it), and `blob.type` recovers the correct
+ * media type when the item carried no explicit one. Download itself runs in the
+ * renderer (see doDownload) because a desktop download in the main process
+ * cannot follow a renderer-scoped `blob:` URL.
+ */
+async function actionSource(item: GalleryItem): Promise<FileActionSource> {
+  let blob: Blob | undefined
+  try { blob = await (await fetch(item.url)).blob() } catch { blob = undefined }
+  const mediaType = item.mediaType ?? (blob?.type !== undefined && blob.type !== '' ? blob.type : undefined)
   return {
     url: item.url,
-    ...(item.name ?? item.label ? { name: item.name ?? item.label } : {}),
-    ...(item.mediaType !== undefined ? { mediaType: item.mediaType } : {}),
+    ...(item.name !== undefined || item.label ? { name: item.name ?? item.label } : {}),
+    ...(mediaType !== undefined ? { mediaType } : {}),
+    ...(blob !== undefined ? { read: () => Promise.resolve(blob as Blob) } : {}),
   }
+}
+
+/** Map a media type to a file extension for the download filename. */
+const EXT_BY_TYPE: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'image/avif': 'avif',
+  'image/svg+xml': 'svg',
+  'image/bmp': 'bmp',
+  'image/tiff': 'tiff',
+}
+function extensionFor(mediaType: string, fallbackType: string): string {
+  const type = (mediaType || fallbackType || '').toLowerCase()
+  if (EXT_BY_TYPE[type] !== undefined) return EXT_BY_TYPE[type]
+  const slash = type.indexOf('/')
+  if (slash >= 0) {
+    const sub = type.slice(slash + 1).split('+')[0].split(';')[0].trim()
+    if (/^[a-z0-9]{1,6}$/.test(sub)) return sub === 'jpeg' ? 'jpg' : sub
+  }
+  return 'png'
 }
 
 /** One thumbnail: loads its URL, keeps the host right-click menu and drag-out. */
@@ -406,15 +442,43 @@ export function Viewer({ items, startIndex = 0, env, onClose, showStrip = true }
   const canCopy = fileActions !== undefined
   const doCopy = async (): Promise<void> => {
     if (fileActions === undefined || item === undefined) return
-    try { await fileActions.copyImage(actionSource(item)); notify?.(t('copied'), true) }
+    try { await fileActions.copyImage(await actionSource(item)); notify?.(t('copied'), true) }
     catch { notify?.(t('copyFailed'), false) }
   }
   const doDownload = async (): Promise<void> => {
-    if (fileActions === undefined || item === undefined) return
+    if (item === undefined) return
     try {
-      const result = await fileActions.save(actionSource(item), 'download')
+      let blob: Blob | undefined
+      try { blob = await (await fetch(item.url)).blob() } catch { blob = undefined }
+      const mediaType = item.mediaType ?? (blob !== undefined && blob.type !== '' ? blob.type : '')
+      const baseName = item.name ?? (label || t('image'))
+      const fileName = /\.[a-z0-9]{1,6}$/i.test(baseName)
+        ? baseName
+        : `${baseName}.${extensionFor(mediaType, blob?.type ?? '')}`
+      if (blob !== undefined) {
+        // The display URL of a conversation image is a renderer-scoped `blob:`.
+        // A desktop download runs in the main process and cannot follow that
+        // blob URL (the native `#dsh-download` correlation breaks), so trigger
+        // the download here in the renderer instead — same bytes, guaranteed path.
+        const url = URL.createObjectURL(blob)
+        const anchor = document.createElement('a')
+        anchor.href = url
+        anchor.download = fileName
+        anchor.rel = 'noopener'
+        document.body.append(anchor)
+        anchor.click()
+        anchor.remove()
+        window.setTimeout(() => { URL.revokeObjectURL(url) }, 60000)
+        notify?.(t('downloadStarted'), true)
+        return
+      }
+      if (fileActions === undefined) { notify?.(t('downloadFailed'), false); return }
+      const result = await fileActions.save({ url: item.url, name: fileName, ...(mediaType !== '' ? { mediaType } : {}) }, 'download')
       if (result.status !== 'cancelled') notify?.(t('downloadStarted'), true)
-    } catch { notify?.(t('downloadFailed'), false) }
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error)
+      notify?.(`${t('downloadFailed')}${detail !== '' ? `: ${detail.slice(0, 100)}` : ''}`, false)
+    }
   }
 
   const percent = Math.round(scale * 100)
@@ -438,9 +502,9 @@ export function Viewer({ items, startIndex = 0, env, onClose, showStrip = true }
           alt={label}
           draggable={false}
           style={{
-            width: nat === null ? 'auto' : `${displayW}px`,
-            height: nat === null ? 'auto' : `${displayH}px`,
-            transform: `translate(${pan.x}px, ${pan.y}px)`,
+            width: nat === null ? 'auto' : `${nat.w}px`,
+            height: nat === null ? 'auto' : `${nat.h}px`,
+            transform: `translate(${pan.x}px, ${pan.y}px) scale(${scale})`,
             opacity: nat === null ? 0 : 1,
             pointerEvents: nat === null ? 'none' : undefined,
           }}
@@ -549,7 +613,8 @@ export function ImageGallery(props: GalleryProps): JSX.Element {
         const im = frameEl.querySelector('img')
         const src = im?.getAttribute('src')
         if (im !== null && src) {
-          domItems.push({ item: { url: src, label: im.getAttribute('alt') || env.t('image') }, el: frameEl })
+          const alt = im.getAttribute('alt') || env.t('image')
+          domItems.push({ item: { url: src, label: alt, ...(alt !== env.t('image') ? { name: alt } : {}) }, el: frameEl })
         }
       }
       if (domItems.length > 1) {

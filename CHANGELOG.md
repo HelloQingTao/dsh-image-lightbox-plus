@@ -2,6 +2,20 @@
 
 遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.1.14] - 2026-12-10
+
+### Fixed
+
+- **Zoom no longer jitters** — the floating toolbar's frosted-glass blur is painted on its own layer, so the buttons stay steady while a large image zooms underneath.
+- **Download works again** — the image is downloaded in the renderer with a proper file name, instead of being handed to the desktop downloader that could not follow the image's temporary `blob:` URL.
+
+---
+
+### 修复
+
+- **放大不再抖动** — 浮动工具栏的毛玻璃模糊改到独立图层绘制，大图在其下方放大时按钮不再来回抖动。
+- **下载恢复正常** — 图片改为在渲染层直接下载并带正确文件名，不再交给无法读取临时 `blob:` 地址的桌面下载器。
+
 ## [0.1.13] - 2026-12-09
 
 ### Added
