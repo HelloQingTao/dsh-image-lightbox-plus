@@ -1,6 +1,6 @@
 {
   "name": "dsh-image-lightbox-plus",
-  "version": "0.1.13",
+  "version": "0.1.14",
   "description": "Upgrade the DeepSeek Harness conversation image viewer: zoom in / out, reset to 100% / fit-to-window, copy image and download, in a bottom floating pill toolbar — while keeping the original thumbnails, lightbox and right-click menu.",
   "type": "module",
   "main": "lib/index.js",
