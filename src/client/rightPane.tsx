@@ -5,18 +5,22 @@
  * its document preview (`[data-document-zoom-frame]` containing an
  * `[data-image-preview]` frame). That preview has zoom/pinch/pan and a
  * right-click copy/download menu, but no visible copy / download / reset-to-100%
- * controls. We attach the same floating pill used by the in-chat viewer to the
- * top of that pane, driving the host's own `--document-zoom` variable so its
- * fit/scale layout keeps working, and hide the host's now-redundant zoom
- * controls while our pill is present.
+ * controls, no same-folder filmstrip, and a blank/loading gap between images
+ * that flashes brightly on dark themes.
  *
- * The pill is a separate React root appended to the zoom frame. Mount/unmount
- * is driven by a MutationObserver over the document, so opening or closing a
- * tab needs no code on the host side.
+ * We attach one persistent React root to `[data-textpreview-content]` — the
+ * stable ancestor that survives `ImageBody` remounts — and render:
+ *   - a double buffer that holds the last fully decoded image until the next one
+ *     is ready, eliminating the blank flash;
+ *   - an optional same-folder thumbnail strip backed by `remote.workspaceFiles`;
+ *   - the floating pill driving the host's own `--document-zoom` variable.
+ *
+ * Mount/unmount is driven by a MutationObserver over the document, so opening
+ * or closing a tab needs no code on the host side.
  * @module
  */
 import { createElement } from 'react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import {
   IconCopyOutlineRegular,
@@ -24,6 +28,7 @@ import {
   IconFullscreenOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { FileActionSource, ViewerEnv } from './Viewer.tsx'
+import { FolderStrip, imageMediaTypeOf, parseSessionFileAddress, type RightPaneServices } from './folderStrip.tsx'
 import { ZoomInGlyph, ZoomOutGlyph } from './icons.tsx'
 
 /** Zoom step applied by the pill; the host clamps the actual range. */
@@ -33,10 +38,21 @@ const HOST_MIN_ZOOM = 0.25
 const HOST_MAX_ZOOM = 4
 /** Wheel sensitivity: keeps a normal mouse notch to a small, predictable zoom step. */
 const WHEEL_SENSITIVITY = 0.12
+/** Longest edge of a buffered snapshot, in CSS pixels. */
+const BUFFER_MAX_EDGE = 1600
+/** Safety valve: stop showing a stale buffer if a broken image never decodes. */
+const BUFFER_MAX_WAIT_MS = 8000
 
-/** Locate the zoom frame that owns an image preview pane. */
-function frameOf(pane: HTMLElement): HTMLElement | null {
-  return pane.closest('[data-document-zoom-frame]')
+export type { RightPaneServices }
+
+/** The zoom frame currently rendered inside a preview content root. */
+function frameOf(root: HTMLElement): HTMLElement | null {
+  return root.querySelector<HTMLElement>('[data-document-zoom-frame]')
+}
+
+/** The image preview pane inside the current zoom frame. */
+function paneOf(frame: HTMLElement): HTMLElement | null {
+  return frame.querySelector<HTMLElement>('[data-image-preview]')
 }
 
 /** The scrollport whose width drives fit-to-pane. */
@@ -45,16 +61,16 @@ function scrollportOf(frame: HTMLElement): HTMLElement | null {
 }
 
 /** Intrinsic pixel width the host records on the zoom surface. */
-function intrinsicWidthOf(frame: HTMLElement, pane: HTMLElement): number {
-  const surface = pane.querySelector<HTMLElement>('[data-document-zoom-surface]') ?? pane
+function intrinsicWidthOf(frame: HTMLElement, pane: HTMLElement | null): number {
+  const surface = pane?.querySelector<HTMLElement>('[data-document-zoom-surface]') ?? pane ?? frame
   const declared = Number.parseFloat(surface.style.getPropertyValue('--document-zoom-width'))
   if (Number.isFinite(declared) && declared > 0) return declared
-  const image = pane.querySelector('img')
+  const image = pane?.querySelector('img')
   return image?.naturalWidth ?? 0
 }
 
 /** Fit-to-pane scale the host's CSS would use (never upscales past 100%). */
-function fitScaleOf(frame: HTMLElement, pane: HTMLElement): number {
+function fitScaleOf(frame: HTMLElement, pane: HTMLElement | null): number {
   const scrollport = scrollportOf(frame)
   const intrinsic = intrinsicWidthOf(frame, pane)
   if (scrollport === null || intrinsic <= 0) return 1
@@ -62,14 +78,16 @@ function fitScaleOf(frame: HTMLElement, pane: HTMLElement): number {
 }
 
 /** The scale currently rendered, derived from the host's own attributes. */
-function currentScaleOf(frame: HTMLElement, pane: HTMLElement): number {
+function currentScaleOf(frame: HTMLElement | null, pane: HTMLElement | null): number {
+  if (frame === null) return 1
   if (frame.getAttribute('data-document-zoom-mode') === 'fit-width') return fitScaleOf(frame, pane)
   const raw = Number.parseFloat(frame.style.getPropertyValue('--document-zoom'))
   return Number.isFinite(raw) && raw > 0 ? raw : 1
 }
 
 /** Scale the host is currently rendering (its inline --document-zoom wins for both modes). */
-function renderedScaleOf(frame: HTMLElement, pane: HTMLElement): number {
+function renderedScaleOf(frame: HTMLElement | null, pane: HTMLElement | null): number {
+  if (frame === null) return 1
   const raw = Number.parseFloat(frame.style.getPropertyValue('--document-zoom'))
   return Number.isFinite(raw) && raw > 0 ? raw : currentScaleOf(frame, pane)
 }
@@ -83,7 +101,8 @@ function renderedScaleOf(frame: HTMLElement, pane: HTMLElement): number {
  * commits the settled scale to the tab preference, so we replay that gesture
  * with synthetic wheel events until the requested scale is reached.
  */
-function zoomTo(frame: HTMLElement, pane: HTMLElement, target: number): number {
+function zoomTo(frame: HTMLElement | null, pane: HTMLElement | null, target: number): number {
+  if (frame === null) return 1
   const scrollport = scrollportOf(frame)
   if (scrollport === null) return renderedScaleOf(frame, pane)
   const wanted = Math.min(HOST_MAX_ZOOM, Math.max(HOST_MIN_ZOOM, target))
@@ -117,8 +136,8 @@ function imageName(alt: string | null, mediaType: string): string {
 }
 
 /** Snapshot the visible image as a copy/download source. */
-async function imageSourceOf(pane: HTMLElement): Promise<FileActionSource | null> {
-  const image = pane.querySelector('img')
+async function imageSourceOf(root: HTMLElement): Promise<FileActionSource | null> {
+  const image = root.querySelector<HTMLImageElement>('[data-image-preview] img')
   const url = image?.currentSrc || image?.src || ''
   if (url === '') return null
   let blob: Blob | undefined
@@ -132,56 +151,172 @@ async function imageSourceOf(pane: HTMLElement): Promise<FileActionSource | null
   }
 }
 
-/** The floating pill rendered into one image pane. */
-function RightPaneCapsule({ frame, pane, env }: { frame: HTMLElement; pane: HTMLElement; env: ViewerEnv }): JSX.Element {
+interface Snapshot {
+  readonly url: string
+  readonly left: number
+  readonly top: number
+  readonly width: number
+  readonly height: number
+  readonly borderRadius: string
+}
+
+/** The decoded image currently visible in the host preview, if any. */
+function readyImageOf(root: HTMLElement): HTMLImageElement | null {
+  const surface = root.querySelector<HTMLElement>('[data-document-zoom-surface]:not([hidden])')
+  const image = surface?.querySelector('img')
+  return image !== null && image !== undefined && image.complete && image.naturalWidth > 0 ? image : null
+}
+
+/**
+ * Hold the last decoded frame over the preview while the host swaps to the next
+ * image. Host `ImageBody` unmounts `ZoomViewport` on every source change and
+ * shows a transparent loading indicator until the next blob URL decodes; on a
+ * dark theme with a bright image that gap reads as a full-pane white flash.
+ */
+function DoubleBuffer({ root }: { readonly root: HTMLElement }): JSX.Element | null {
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
+  const [buffering, setBuffering] = useState(false)
+  const keepRef = useRef<Snapshot | null>(null)
+  const sourceRef = useRef<string>('')
+
+  useEffect(() => {
+    let disposed = false
+    let raf = 0
+    let pendingSince = 0
+
+    const capture = (image: HTMLImageElement): void => {
+      const rect = image.getBoundingClientRect()
+      const content = root.getBoundingClientRect()
+      if (rect.width < 4 || rect.height < 4) return
+      const scale = Math.min(1, BUFFER_MAX_EDGE / Math.max(rect.width, rect.height))
+      const width = Math.max(1, Math.round(rect.width * scale))
+      const height = Math.max(1, Math.round(rect.height * scale))
+      try {
+        const canvas = document.createElement('canvas')
+        canvas.width = width
+        canvas.height = height
+        const context = canvas.getContext('2d')
+        if (context === null) return
+        context.drawImage(image, 0, 0, width, height)
+        const url = canvas.toDataURL('image/webp', 0.86)
+        if (!url.startsWith('data:image/')) return
+        const next: Snapshot = {
+          url,
+          left: rect.left - content.left,
+          top: rect.top - content.top,
+          width: rect.width,
+          height: rect.height,
+          borderRadius: getComputedStyle(image).borderRadius,
+        }
+        const previous = keepRef.current
+        keepRef.current = next
+        setSnapshot(next)
+        sourceRef.current = image.currentSrc || image.src
+        if (previous !== null && previous.url.startsWith('blob:')) URL.revokeObjectURL(previous.url)
+      } catch {
+        /* a canvas/CSP failure only loses the buffer, never the host preview */
+      }
+    }
+
+    const sync = (): void => {
+      if (disposed) return
+      const image = readyImageOf(root)
+      if (image !== null) {
+        const url = image.currentSrc || image.src
+        if (url !== sourceRef.current || keepRef.current === null) capture(image)
+        pendingSince = 0
+        setBuffering(false)
+        root.removeAttribute('data-ilp-buffer')
+      } else if (keepRef.current !== null) {
+        const now = performance.now()
+        if (pendingSince === 0) pendingSince = now
+        const show = now - pendingSince < BUFFER_MAX_WAIT_MS
+        setBuffering(show)
+        if (show) root.setAttribute('data-ilp-buffer', '1')
+        else root.removeAttribute('data-ilp-buffer')
+      }
+    }
+
+    const schedule = (): void => {
+      if (disposed) return
+      cancelAnimationFrame(raf)
+      raf = requestAnimationFrame(sync)
+    }
+    const observer = new MutationObserver(schedule)
+    observer.observe(root, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['hidden', 'src', 'style', 'data-document-zoom-mode'],
+    })
+    // Catch `img.complete` flipping without a DOM attribute mutation.
+    const poll = window.setInterval(() => {
+      if (root.hasAttribute('data-ilp-buffer')) schedule()
+    }, 30)
+    schedule()
+    return () => {
+      disposed = true
+      observer.disconnect()
+      cancelAnimationFrame(raf)
+      window.clearInterval(poll)
+      root.removeAttribute('data-ilp-buffer')
+      const kept = keepRef.current
+      if (kept !== null && kept.url.startsWith('blob:')) URL.revokeObjectURL(kept.url)
+    }
+  }, [root])
+
+  if (!buffering || snapshot === null) return null
+  return createElement('img', {
+    className: 'dsh-ilp-rp-buffer',
+    src: snapshot.url,
+    alt: '',
+    'aria-hidden': 'true',
+    style: {
+      left: `${snapshot.left}px`,
+      top: `${snapshot.top}px`,
+      width: `${snapshot.width}px`,
+      height: `${snapshot.height}px`,
+      borderRadius: snapshot.borderRadius,
+    },
+  })
+}
+
+/** The floating pill rendered into one image preview content root. */
+function RightPaneCapsule({ root, env }: { readonly root: HTMLElement; readonly env: ViewerEnv }): JSX.Element {
   const { t, notify, getFileActions } = env
-  const [scale, setScale] = useState<number>(() => currentScaleOf(frame, pane))
+  const [scale, setScale] = useState<number>(() => currentScaleOf(frameOf(root), paneOf(frameOf(root) ?? root)))
   /** True while the pill is holding a fit-to-pane state (re-applied on resize). */
   const fitIntent = useRef(false)
 
   const ensureFit = useCallback((): void => {
+    const frame = frameOf(root)
+    if (frame === null) return
     if (frame.getAttribute('data-document-zoom-mode') !== 'fit-width') {
       frame.setAttribute('data-document-zoom-mode', 'fit-width')
       frame.style.removeProperty('--document-zoom')
     }
-  }, [frame])
+  }, [root])
   const sync = useCallback((): void => {
-    if (fitIntent.current) { ensureFit(); setScale(fitScaleOf(frame, pane)); return }
-    setScale(currentScaleOf(frame, pane))
-  }, [ensureFit, frame, pane])
-
-  useEffect(() => {
-    const observer = new MutationObserver(sync)
-    observer.observe(frame, { attributes: true, attributeFilter: ['style', 'data-document-zoom-mode'] })
-    const scrollport = scrollportOf(frame)
-    const onResize = (): void => {
-      if (fitIntent.current) { ensureFit(); setScale(fitScaleOf(frame, pane)); return }
-      sync()
+    const frame = frameOf(root)
+    const pane = frame === null ? null : paneOf(frame)
+    if (fitIntent.current && frame !== null) {
+      ensureFit()
+      setScale(fitScaleOf(frame, pane))
+      return
     }
-    const resize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(onResize)
-    if (scrollport !== null) resize?.observe(scrollport)
-    sync()
-    return () => { observer.disconnect(); resize?.disconnect() }
-  }, [ensureFit, frame, pane, sync])
-
-  /** Any manual zoom drops the fit-intent so resize no longer overrides it. */
-  const applyZoom = (target: number): void => {
-    fitIntent.current = false
-    setScale(zoomTo(frame, pane, target))
-  }
-
-  /** Fit the image to the pane width directly, without opening the host's menu. */
-  const fit = (): void => {
-    fitIntent.current = true
-    ensureFit()
-    setScale(fitScaleOf(frame, pane))
-  }
+    setScale(currentScaleOf(frame, pane))
+  }, [ensureFit, root])
 
   useEffect(() => {
-    const scrollport = scrollportOf(frame)
-    if (scrollport === null) return
+    let boundScrollport: HTMLElement | null = null
+    let resize: ResizeObserver | undefined
+
     const onWheel = (event: WheelEvent): void => {
       if (event.ctrlKey) return
+      const frame = frameOf(root)
+      const pane = frame === null ? null : paneOf(frame)
+      const scrollport = frame === null ? null : scrollportOf(frame)
+      if (scrollport === null || frame === null) return
       fitIntent.current = false
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? scrollport.clientHeight : 1
       // Host maps deltaY through exp(-delta * 0.01); a raw wheel notch (100px) would jump
@@ -199,16 +334,61 @@ function RightPaneCapsule({ frame, pane, env }: { frame: HTMLElement; pane: HTML
         clientY: event.clientY || rect.top + rect.height / 2,
       }))
     }
-    scrollport.addEventListener('wheel', onWheel, { passive: false })
-    return () => { scrollport.removeEventListener('wheel', onWheel) }
-  }, [frame])
+
+    const bind = (): void => {
+      const frame = frameOf(root)
+      const scrollport = frame === null ? null : scrollportOf(frame)
+      if (scrollport !== boundScrollport) {
+        boundScrollport?.removeEventListener('wheel', onWheel)
+        boundScrollport = scrollport
+        resize?.disconnect()
+        resize = undefined
+        if (scrollport !== null) {
+          scrollport.addEventListener('wheel', onWheel, { passive: false })
+          if (typeof ResizeObserver !== 'undefined') {
+            resize = new ResizeObserver(sync)
+            resize.observe(scrollport)
+          }
+        }
+      }
+      sync()
+    }
+    const observer = new MutationObserver(bind)
+    observer.observe(root, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['style', 'data-document-zoom-mode'],
+    })
+    bind()
+    return () => {
+      observer.disconnect()
+      boundScrollport?.removeEventListener('wheel', onWheel)
+      resize?.disconnect()
+    }
+  }, [root, sync])
+
+  /** Any manual zoom drops the fit-intent so resize no longer overrides it. */
+  const applyZoom = (target: number): void => {
+    fitIntent.current = false
+    const frame = frameOf(root)
+    setScale(zoomTo(frame, frame === null ? null : paneOf(frame), target))
+  }
+
+  /** Fit the image to the pane width directly, without opening the host's menu. */
+  const fit = (): void => {
+    fitIntent.current = true
+    ensureFit()
+    const frame = frameOf(root)
+    setScale(frame === null ? 1 : fitScaleOf(frame, frame === null ? null : paneOf(frame)))
+  }
 
   const fileActions = getFileActions?.()
   const canAct = fileActions !== undefined
   const doCopy = async (): Promise<void> => {
     if (fileActions === undefined) return
     try {
-      const source = await imageSourceOf(pane)
+      const source = await imageSourceOf(root)
       if (source === null) return
       await fileActions.copyImage(source)
       notify?.(t('copied'), true)
@@ -217,7 +397,7 @@ function RightPaneCapsule({ frame, pane, env }: { frame: HTMLElement; pane: HTML
   const doDownload = async (): Promise<void> => {
     if (fileActions === undefined) return
     try {
-      const source = await imageSourceOf(pane)
+      const source = await imageSourceOf(root)
       if (source === null) return
       const result = await fileActions.save(source, 'download')
       if (result.status !== 'cancelled') notify?.(t('downloadStarted'), true)
@@ -233,7 +413,10 @@ function RightPaneCapsule({ frame, pane, env }: { frame: HTMLElement; pane: HTML
       { className: 'dsh-ilp-toolbar' },
       createElement('button', {
         type: 'button', className: 'dsh-ilp-btn', title: t('zoomOut'), 'aria-label': t('zoomOut'),
-        onClick: () => { applyZoom(renderedScaleOf(frame, pane) / STEP) },
+        onClick: () => {
+          const frame = frameOf(root)
+          applyZoom(renderedScaleOf(frame, frame === null ? null : paneOf(frame)) / STEP)
+        },
       }, createElement(ZoomOutGlyph, { size: 18 })),
       createElement('button', {
         type: 'button', className: 'dsh-ilp-pct', title: t('reset100'), 'aria-label': t('reset100'),
@@ -241,7 +424,10 @@ function RightPaneCapsule({ frame, pane, env }: { frame: HTMLElement; pane: HTML
       }, pct),
       createElement('button', {
         type: 'button', className: 'dsh-ilp-btn', title: t('zoomIn'), 'aria-label': t('zoomIn'),
-        onClick: () => { applyZoom(renderedScaleOf(frame, pane) * STEP) },
+        onClick: () => {
+          const frame = frameOf(root)
+          applyZoom(renderedScaleOf(frame, frame === null ? null : paneOf(frame)) * STEP)
+        },
       }, createElement(ZoomInGlyph, { size: 18 })),
       createElement('span', { className: 'dsh-ilp-div', 'aria-hidden': 'true' }),
       createElement('button', {
@@ -260,18 +446,75 @@ function RightPaneCapsule({ frame, pane, env }: { frame: HTMLElement; pane: HTML
   )
 }
 
+/** Bottom stack: same-folder filmstrip above the action pill, plus the buffer layer. */
+function RightPaneEnhancement({ root, env, services }: {
+  readonly root: HTMLElement
+  readonly env: ViewerEnv
+  readonly services: RightPaneServices
+}): JSX.Element {
+  // Re-read the feature switch when cockpit settings change.
+  const [, setRevision] = useState(0)
+  useEffect(() => services.subscribe?.(() => setRevision(value => value + 1)), [services])
+  return createElement(
+    'div',
+    { className: 'dsh-ilp-rp-layer', style: { display: 'contents' } },
+    createElement(DoubleBuffer, { root }),
+    createElement(
+      'div',
+      { className: 'dsh-ilp-rp-bottom' },
+      services.showFolderStrip?.() === false ? null : createElement(FolderStrip, { root, services, t: env.t }),
+      createElement(RightPaneCapsule, { root, env }),
+    ),
+  )
+}
+
 interface Mounted {
   readonly root: Root
   readonly host: HTMLElement
-  readonly frame: HTMLElement
+  readonly pane: HTMLElement
+  /** Last known image identity, used only when the loading header has no path yet. */
+  lastImage: string | undefined
+}
+
+/** Basename of either a `dsh-resource://file/session/...` address or a display path. */
+function basenameOf(value: string): string {
+  return value.slice(value.lastIndexOf('/') + 1)
 }
 
 /**
- * Watch the document for image panes and mirror the pill into each one.
- * @param env - shared viewer environment (translator, file actions, toasts).
- * @returns a disposer that unmounts every pill and stops observing.
+ * Identify the image tab a preview content root belongs to, or `undefined` when
+ * it is not an image. The host omits `data-textpreview-url` while the next image
+ * is loading (`data-textpreview-state="loading"`), so fall back to the header's
+ * `data-textpreview-path` (present in every state) rather than unmounting the
+ * enhancement — that would destroy the double buffer and the bottom strip.
+ * @param pane - the `[data-textpreview-content]` root.
+ * @param remembered - last known image identity for this pane.
+ * @returns the current image address/path while the pane is an image tab.
  */
-export function startRightPane(env: ViewerEnv): () => void {
+function imageIdentityOf(pane: HTMLElement, remembered: string | undefined): string | undefined {
+  if (pane.querySelector('[data-textpreview-unsupported]') !== null) return undefined
+  const address = pane.closest<HTMLElement>('[data-textpreview-url]')?.getAttribute('data-textpreview-url')
+  if (address !== null && address !== undefined) {
+    const parsed = parseSessionFileAddress(address)
+    if (parsed === undefined) return undefined
+    return imageMediaTypeOf(basenameOf(parsed.path)) !== undefined ? address : undefined
+  }
+  const frame = pane.closest<HTMLElement>('[data-textpreview-state]')
+  if (frame?.getAttribute('data-textpreview-state') !== 'loading') return undefined
+  const shownPath = frame.querySelector<HTMLElement>('[data-textpreview-path]')?.getAttribute('data-textpreview-path') ?? ''
+  const shownName = basenameOf(shownPath)
+  if (shownName !== '') return imageMediaTypeOf(shownName) !== undefined ? shownPath : undefined
+  return remembered !== undefined && imageMediaTypeOf(basenameOf(remembered)) !== undefined ? remembered : undefined
+}
+
+/**
+ * Watch the document for image preview panes and mirror the enhancement into
+ * each one.
+ * @param env - shared viewer environment (translator, file actions, toasts).
+ * @param services - optional host services for the same-folder filmstrip.
+ * @returns a disposer that unmounts every root and stops observing.
+ */
+export function startRightPane(env: ViewerEnv, services: RightPaneServices = {}): () => void {
   if (typeof document === 'undefined') return () => { /* nothing to observe */ }
   const mounted = new Map<HTMLElement, Mounted>()
 
@@ -284,22 +527,24 @@ export function startRightPane(env: ViewerEnv): () => void {
   }
 
   const scan = (): void => {
-    const frames = new Set<HTMLElement>()
-    for (const entry of mounted.values()) frames.add(entry.frame)
-    for (const pane of Array.from(document.querySelectorAll<HTMLElement>('[data-image-preview]'))) {
-      const frame = frameOf(pane)
-      if (frame === null || frames.has(frame) || !frame.isConnected) continue
+    const panes = new Set<HTMLElement>()
+    for (const entry of mounted.values()) panes.add(entry.pane)
+    for (const pane of Array.from(document.querySelectorAll<HTMLElement>('[data-textpreview-content]'))) {
+      if (panes.has(pane) || !pane.isConnected) continue
+      const identity = imageIdentityOf(pane, undefined)
+      if (identity === undefined) continue
       const host = document.createElement('div')
       host.className = 'dsh-ilp-rp-host'
-      frame.appendChild(host)
+      pane.appendChild(host)
       const root = createRoot(host)
-      mounted.set(host, { root, host, frame })
-      frames.add(frame)
-      root.render(createElement(RightPaneCapsule, { frame, pane, env }))
+      mounted.set(host, { root, host, pane, lastImage: identity })
+      panes.add(pane)
+      root.render(createElement(RightPaneEnhancement, { root: pane, env, services }))
     }
     for (const [host, entry] of Array.from(mounted.entries())) {
-      const live = entry.frame.isConnected && entry.frame.querySelector('[data-image-preview]') !== null
-      if (!live) unmount(host)
+      const identity = entry.pane.isConnected ? imageIdentityOf(entry.pane, entry.lastImage) : undefined
+      if (identity === undefined) unmount(host)
+      else entry.lastImage = identity
     }
   }
 
@@ -311,7 +556,7 @@ export function startRightPane(env: ViewerEnv): () => void {
   }
 
   const observer = new MutationObserver(schedule)
-  observer.observe(document.body, { childList: true, subtree: true })
+  observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-textpreview-url'] })
   scan()
 
   return () => {

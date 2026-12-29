@@ -12,7 +12,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import type { ClientContext } from './ctx.ts'
 import { createTranslator } from './i18n.ts'
 import { installStyles } from './styles.ts'
-import { startRightPane } from './rightPane.tsx'
+import { startRightPane, type RightPaneServices } from './rightPane.tsx'
 import { addClipboardPin, addPin, paneScopeOf, startPins, type PinInput } from './pins.tsx'
 import { ImageGallery, Viewer, type FileActions, type GalleryItem, type GalleryProps, type ViewerEnv } from './Viewer.tsx'
 import { createSettingsStore, type ExtensionService } from './settings.ts'
@@ -21,8 +21,11 @@ import { SettingsPanel } from './SettingsPanel.tsx'
 /** Plugin id (also the composition row id). */
 export const name = 'dsh-image-lightbox-plus'
 
-/** The browser half cannot work without the slot registry. */
-export const inject = ['slots', 'contextMenus']
+/** The browser half cannot work without the slot registry. Every other host
+ * service is resolved through `optional()`, which uses `ctx.reflect.get` so
+ * neither old nor new namespace spellings (`remote.workspaceFiles` vs
+ * `remote:workspaceFiles`) have to be declared as required inject keys. */
+export const inject = ['slots']
 
 /** Every slot that renders a group of message / tool / trajectory images. */
 const SLOTS = [
@@ -35,13 +38,32 @@ const SLOTS = [
 /** Priority below the shipped `100` so ours is the cell winner ("lowest renders"). */
 const PRIORITY = 50
 
-/** Read an optional cordis service without parking the fiber on absence. */
-function optional<T>(ctx: ClientContext, serviceName: string): T | undefined {
-  try {
-    return (ctx.get(serviceName) as T | undefined) ?? undefined
-  } catch {
-    return undefined
+/** Read an optional cordis service without parking the fiber on absence.
+ * `ctx.get('remote')` returns a proxy whose property access looks up associated
+ * keys like `remote:workspaceFiles` in the inject whitelist, so prefer the
+ * reflection API (which reads the service store directly, no inject required).
+ * Multiple names cover the dot/colon spelling change across host versions. */
+function optional<T>(ctx: ClientContext, ...names: string[]): T | undefined {
+  const reflect = (ctx as unknown as {
+    reflect?: { get(name: string, strict?: boolean): unknown }
+  }).reflect
+  for (const name of names) {
+    if (reflect !== undefined) {
+      try {
+        const value = reflect.get(name, false)
+        if (value !== undefined) return value as T
+      } catch {
+        /* not registered on this host, try the next spelling */
+      }
+    }
+    try {
+      const value = ctx.get(name) as T | undefined
+      if (value !== undefined) return value
+    } catch {
+      /* optional service absent, try the next spelling */
+    }
   }
+  return undefined
 }
 
 /** Monochrome pin glyph for the host context menu (emoji does not match its icon set). */
@@ -99,12 +121,29 @@ export function apply(ctx: ClientContext): () => void {
   // (disabled / uninstalled), so the switches fall back to defaults meanwhile.
   const settings = createSettingsStore(undefined)
 
-  // Mirror the floating pill into the right-hand document image preview,
-  // starting and stopping it as the feature switch flips.
+  // Optional host services for the right-pane same-folder filmstrip, resolved
+  // lazily so both older (dot) and newer (colon) namespace spellings work.
+  // Keep the object identity stable: FolderStrip uses `services.remote` as an
+  // effect dependency, so a fresh wrapper on every read would re-run its
+  // thumbnail fetch loop indefinitely.
+  const remoteHolder = {
+    get workspaceFiles() {
+      return optional<unknown>(ctx, 'remote:workspaceFiles', 'remote.workspaceFiles')
+    },
+  }
+  const rightPaneServices: RightPaneServices = {
+    remote: remoteHolder,
+    get sidebarRight() { return optional(ctx, 'sidebarRight') },
+    showFolderStrip: () => settings.get('folderStrip'),
+    subscribe: (listener) => settings.subscribe(listener),
+  }
+
+  // Mirror the floating pill + double buffer + filmstrip into the right-hand
+  // document image preview, starting and stopping it as the feature flips.
   let stopRightPane: (() => void) | undefined
   const syncRightPane = (): void => {
     if (settings.get('rightPane')) {
-      if (stopRightPane === undefined) stopRightPane = startRightPane(env)
+      if (stopRightPane === undefined) stopRightPane = startRightPane(env, rightPaneServices)
     } else if (stopRightPane !== undefined) {
       stopRightPane()
       stopRightPane = undefined
