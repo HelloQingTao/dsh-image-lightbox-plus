@@ -273,7 +273,6 @@ export function Viewer({ items, startIndex = 0, env, onClose, showStrip = true }
 }): JSX.Element {
   const { t, getFileActions, notify } = env
   const stageRef = useRef<HTMLDivElement>(null)
-  const closeRef = useRef<HTMLButtonElement>(null)
   const imgRef = useRef<HTMLImageElement>(null)
   const restoreFocusRef = useRef<Element | null>(null)
 
@@ -282,7 +281,12 @@ export function Viewer({ items, startIndex = 0, env, onClose, showStrip = true }
   const url = item?.url ?? ''
   const label = item?.label ?? ''
 
-  const [nat, setNat] = useState<{ w: number; h: number } | null>(null)
+  // Keep the last decoded frame/size until the next image loads, so switching
+  // never blanks the stage or flashes a loading spinner.
+  const [loaded, setLoaded] = useState<{ url: string; w: number; h: number } | null>(null)
+  const current = loaded !== null && loaded.url === url ? loaded : null
+  const nat = current ?? (loaded !== null ? { w: loaded.w, h: loaded.h } : null)
+  const bufferUrl = loaded !== null && loaded.url !== url ? loaded.url : null
   const [box, setBox] = useState<{ w: number; h: number }>({ w: 0, h: 0 })
   const [scale, setScale] = useState(1)
   const [userScaled, setUserScaled] = useState(false)
@@ -298,9 +302,9 @@ export function Viewer({ items, startIndex = 0, env, onClose, showStrip = true }
   // Follow the fit scale until the user takes over.
   useEffect(() => { if (!userScaled) setScale(fitScale) }, [fitScale, userScaled])
 
-  // Switching images resets the view (fit) so the next picture is fully visible.
+  // Switching images resets the view (fit) so the next picture is fully visible;
+  // dimensions intentionally stay at the previous frame until the new one loads.
   useEffect(() => {
-    setNat(null)
     setUserScaled(false)
     setPan({ x: 0, y: 0 })
   }, [url])
@@ -308,10 +312,11 @@ export function Viewer({ items, startIndex = 0, env, onClose, showStrip = true }
   // A cached image may already be complete before React attaches onLoad.
   useEffect(() => {
     const el = imgRef.current
-    if (nat === null && el !== null && el.complete && el.naturalWidth > 0 && el.naturalHeight > 0) {
-      setNat({ w: el.naturalWidth, h: el.naturalHeight })
+    if (el === null || (loaded !== null && loaded.url === url)) return
+    if (el.complete && el.naturalWidth > 0 && el.naturalHeight > 0) {
+      setLoaded({ url, w: el.naturalWidth, h: el.naturalHeight })
     }
-  }, [nat, url])
+  }, [loaded, url])
 
   // Measure the stage's usable box.
   useEffect(() => {
@@ -327,10 +332,12 @@ export function Viewer({ items, startIndex = 0, env, onClose, showStrip = true }
     return () => { ro.disconnect() }
   }, [])
 
-  // Remember and restore focus.
+  // Remember and restore focus. Focus the stage container (not the × button):
+  // a focused button would suddenly show its theme-colored :focus-visible ring
+  // as soon as the user presses an arrow key to switch images.
   useEffect(() => {
     restoreFocusRef.current = document.activeElement
-    closeRef.current?.focus()
+    stageRef.current?.focus()
     return () => {
       const el = restoreFocusRef.current as HTMLElement | null
       el?.focus?.()
@@ -412,6 +419,7 @@ export function Viewer({ items, startIndex = 0, env, onClose, showStrip = true }
         const first = list[0]
         const last = list[list.length - 1]
         if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus() }
+        else if (event.shiftKey && document.activeElement === stageRef.current) { event.preventDefault(); last.focus() }
         else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() }
       }
     }
@@ -487,11 +495,26 @@ export function Viewer({ items, startIndex = 0, env, onClose, showStrip = true }
 
   return createPortal(
     <div className="dsh-ilp-backdrop" role="dialog" aria-modal="true" aria-label={label}>
-      <div className="dsh-ilp-stage" ref={stageRef}>
+      <div className="dsh-ilp-stage" ref={stageRef} tabIndex={-1}>
         <div className="dsh-ilp-mask" onMouseDown={onClose} />
-        {nat === null && (
+        {nat === null && bufferUrl === null && (
           <div className="dsh-ilp-state" style={{ position: 'absolute', inset: 0, zIndex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--dsw-alias-label-primary)' }}>
             <IconLoadingOutlineRegular size={22} className="dsh-ilp-spin" />
+          </div>
+        )}
+        {bufferUrl !== null && (
+          <div className="dsh-ilp-buffer" aria-hidden="true">
+            <img
+              className="dsh-ilp-img"
+              src={bufferUrl}
+              alt=""
+              draggable={false}
+              style={{
+                width: nat === null ? 'auto' : `${nat.w}px`,
+                height: nat === null ? 'auto' : `${nat.h}px`,
+                transform: `translate(${pan.x}px, ${pan.y}px) scale(${scale})`,
+              }}
+            />
           </div>
         )}
         <img
@@ -505,12 +528,12 @@ export function Viewer({ items, startIndex = 0, env, onClose, showStrip = true }
             width: nat === null ? 'auto' : `${nat.w}px`,
             height: nat === null ? 'auto' : `${nat.h}px`,
             transform: `translate(${pan.x}px, ${pan.y}px) scale(${scale})`,
-            opacity: nat === null ? 0 : 1,
-            pointerEvents: nat === null ? 'none' : undefined,
+            opacity: current === null ? 0 : 1,
+            pointerEvents: current === null ? 'none' : undefined,
           }}
           onLoad={(event) => {
             const el = event.currentTarget
-            if (el.naturalWidth > 0 && el.naturalHeight > 0) setNat({ w: el.naturalWidth, h: el.naturalHeight })
+            if (el.naturalWidth > 0 && el.naturalHeight > 0) setLoaded({ url, w: el.naturalWidth, h: el.naturalHeight })
           }}
           onError={() => { /* keep spinner-free; the image simply stays sized */ }}
           onPointerDown={onPointerDown}
@@ -562,7 +585,6 @@ export function Viewer({ items, startIndex = 0, env, onClose, showStrip = true }
             </button>
             <span className="dsh-ilp-div" aria-hidden="true" />
             <button
-              ref={closeRef}
               type="button"
               className="dsh-ilp-btn"
               title={t('close')}
