@@ -26,9 +26,12 @@ const CSS = `
 
 .dsh-ilp-backdrop{position:fixed;inset:0;z-index:1000}
 .dsh-ilp-stage{position:absolute;inset:var(--dsh-frame-chrome-top,0px) 0 0;display:flex;align-items:center;justify-content:center;padding:40px;overflow:hidden;touch-action:none}
+.dsh-ilp-stage:focus{outline:none}
 .dsh-ilp-mask{position:absolute;inset:0;background:var(--dsw-alias-bg-mask-1);backdrop-filter:var(--dsw-mask-blur)}
 .dsh-ilp-canvas{position:relative;display:flex;align-items:center;justify-content:center;width:100%;height:100%;overflow:hidden}
 .dsh-ilp-img{display:block;max-width:none;max-height:none;border-radius:var(--dsw-radius-lg);background:var(--dsw-specific-input-major);box-shadow:var(--dsw-elevation-prominent);transform-origin:center center;user-select:none;-webkit-user-drag:none;will-change:transform}
+.dsh-ilp-buffer{position:absolute;inset:0;z-index:0;display:flex;align-items:center;justify-content:center;pointer-events:none}
+.dsh-ilp-stage>.dsh-ilp-img{position:relative;z-index:1}
 .dsh-ilp-img[data-mode=grab]{cursor:grab}
 .dsh-ilp-img[data-mode=grabbing]{cursor:grabbing}
 /* Bottom stack: optional thumbnail strip above the floating pill. */
