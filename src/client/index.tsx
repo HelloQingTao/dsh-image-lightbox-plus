@@ -222,7 +222,7 @@ export function apply(ctx: ClientContext): () => void {
   // Add one extra entry to the host's own image context menu.
   let disposePinMenu: (() => void) | undefined
   type MenusApi = { register: (contribution: unknown) => () => void; open?: (target: unknown, point: { x: number; y: number }) => void }
-  const menus = ((ctx as unknown as { contextMenus?: MenusApi }).contextMenus) ?? optional<MenusApi>(ctx, 'contextMenus')
+  const menus = optional<MenusApi>(ctx, 'contextMenus')
   if (menus !== undefined) {
     try {
       disposePinMenu = menus.register({
