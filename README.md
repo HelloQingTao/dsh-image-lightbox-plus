@@ -35,6 +35,7 @@ dsh plugin --profile <profile> add dsh-image-lightbox-plus
 - Open any image into a zoomable viewer — zoom in/out, fit to window, reset to 100%
 - Flip through all images of a message with the bottom filmstrip — no more opening and closing one by one
 - Copy or download the current image
+- Right-pane image preview: flicker-free switching with a same-folder thumbnail strip and zoom/copy/download pill
 - Pin an image onto the conversation as a reference, for side-by-side comparison
 - Works for input-box attachments and images opened from the right panel too
 
@@ -95,6 +96,7 @@ dsh plugin --profile <profile> add dsh-image-lightbox-plus
 - 点开任意图片即是可缩放查看器 —— 放大/缩小、适应窗口、100%
 - 底部胶片条连着切换同一消息的多张图，不用再一张张开、关
 - 复制、下载当前图片
+- 右侧栏图片预览：切换不闪烁，底部带同文件夹缩略图条与缩放/复制/下载胶囊
 - 把图片钉在会话上当参考，随时对照对比
 - 输入框附件、右侧栏打开的图片同样支持
 

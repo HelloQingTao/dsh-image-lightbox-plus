@@ -14,7 +14,7 @@ import type { MessageKey } from './i18n.ts'
 export const SETTINGS_ID = 'dsh-image-lightbox-plus'
 
 /** Feature keys, ordered as they appear in the settings page. */
-export type FeatureKey = 'viewer' | 'filmstrip' | 'rightPane' | 'pin' | 'clipboardPin'
+export type FeatureKey = 'viewer' | 'filmstrip' | 'rightPane' | 'folderStrip' | 'pin' | 'clipboardPin'
 
 /** Feature switch values. */
 export type FeatureSettings = Record<FeatureKey, boolean>
@@ -24,6 +24,7 @@ export const FEATURE_DEFAULTS: FeatureSettings = {
   viewer: true,
   filmstrip: true,
   rightPane: true,
+  folderStrip: true,
   pin: true,
   clipboardPin: true,
 }
@@ -86,6 +87,17 @@ export const FEATURE_ITEMS: FeatureItem[] = [
     description: {
       zh: '右侧栏图片底部显示操作胶囊：缩放、100%、适应、复制、下载、滚轮缩放。',
       en: 'Shows the action pill on right-pane images: zoom, 100%, fit, copy, download and wheel zoom.',
+    },
+  },
+  {
+    key: 'folderStrip',
+    type: 'switch',
+    default: true,
+    parent: 'rightPane',
+    title: { zh: '同文件夹缩略图条', en: 'Same-folder thumbnail strip' },
+    description: {
+      zh: '右侧栏打开图片时，底部显示同文件夹所有图片的缩略图，点击即可原地切换并消除切换闪烁。',
+      en: 'Shows thumbnails of every image in the same folder at the bottom of the right pane, with flicker-free in-place switching.',
     },
   },
   {

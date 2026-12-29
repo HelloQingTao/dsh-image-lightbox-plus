@@ -22,6 +22,7 @@ export type MessageKey =
   | 'open'
   | 'openNamed'
   | 'image'
+  | 'folderImages'
   | 'pinToChat'
   | 'unpin'
   | 'pinFromClipboard'
@@ -36,6 +37,8 @@ export type MessageKey =
   | 'set_filmstrip_desc'
   | 'set_rightPane'
   | 'set_rightPane_desc'
+  | 'set_folderStrip'
+  | 'set_folderStrip_desc'
   | 'set_pin'
   | 'set_pin_desc'
   | 'set_clipboardPin'
@@ -61,6 +64,7 @@ const zh: Dict = {
   open: '查看大图',
   openNamed: '查看大图：{name}',
   image: '图片',
+  folderImages: '同文件夹图片',
   pinToChat: '钉在会话上',
   unpin: '取消钉住',
   pinFromClipboard: '从剪贴板钉到会话',
@@ -75,6 +79,8 @@ const zh: Dict = {
   set_filmstrip_desc: '同一条回复有多张图时，底部显示缩略图条并可 ← / → 循环切换。',
   set_rightPane: '右侧预览工具条',
   set_rightPane_desc: '右侧栏图片底部显示操作胶囊：缩放、100%、适应、复制、下载、滚轮缩放。',
+  set_folderStrip: '同文件夹缩略图条',
+  set_folderStrip_desc: '右侧栏打开图片时，底部显示同文件夹所有图片的缩略图，点击即可原地切换并消除切换闪烁。',
   set_pin: '钉在会话上',
   set_pin_desc: '右键图片钉住到会话表面；可拖动、等比缩放、滚轮缩放、拖到边缘裁剪，刷新后保留。',
   set_clipboardPin: '从剪贴板钉图',
@@ -99,6 +105,7 @@ const en: Dict = {
   open: 'Open larger',
   openNamed: 'Open larger: {name}',
   image: 'Image',
+  folderImages: 'Images in this folder',
   pinToChat: 'Pin to chat',
   unpin: 'Unpin',
   pinFromClipboard: 'Pin clipboard image',
@@ -113,6 +120,8 @@ const en: Dict = {
   set_filmstrip_desc: 'Shows a thumbnail strip with ← / → cycling when one reply has several images.',
   set_rightPane: 'Right-pane image toolbar',
   set_rightPane_desc: 'Shows the action pill on right-pane images: zoom, 100%, fit, copy, download and wheel zoom.',
+  set_folderStrip: 'Same-folder thumbnail strip',
+  set_folderStrip_desc: 'Shows thumbnails of every image in the same folder at the bottom of the right pane, with flicker-free in-place switching.',
   set_pin: 'Pin image to chat',
   set_pin_desc: 'Right-click an image to pin it to the chat; drag, resize proportionally, wheel zoom, edge clipping and persistence.',
   set_clipboardPin: 'Pin clipboard image',
