@@ -263,6 +263,10 @@ const WHEEL_SENSITIVITY = 0.12
 const clampDelta = (v: number): number => Math.max(-12, Math.min(12, v))
 const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v))
 
+/** Natural dimensions per image url so the next frame paints at the right size
+ * on its first frame — no hiding, no spinner, no size-reset flash. */
+const dimCache = new Map<string, { w: number; h: number }>()
+
 /** The lightbox with zoom, pan, reset, fit, copy, download and multi-image nav. */
 export function Viewer({ items, startIndex = 0, env, onClose, showStrip = true }: {
   items: readonly GalleryItem[]
@@ -281,12 +285,8 @@ export function Viewer({ items, startIndex = 0, env, onClose, showStrip = true }
   const url = item?.url ?? ''
   const label = item?.label ?? ''
 
-  // Keep the last decoded frame/size until the next image loads, so switching
-  // never blanks the stage or flashes a loading spinner.
-  const [loaded, setLoaded] = useState<{ url: string; w: number; h: number } | null>(null)
-  const current = loaded !== null && loaded.url === url ? loaded : null
-  const nat = current ?? (loaded !== null ? { w: loaded.w, h: loaded.h } : null)
-  const bufferUrl = loaded !== null && loaded.url !== url ? loaded.url : null
+  const [nat, setNat] = useState<{ w: number; h: number } | null>(() => dimCache.get(url) ?? null)
+  const size = dimCache.get(url) ?? nat
   const [box, setBox] = useState<{ w: number; h: number }>({ w: 0, h: 0 })
   const [scale, setScale] = useState(1)
   const [userScaled, setUserScaled] = useState(false)
@@ -295,15 +295,15 @@ export function Viewer({ items, startIndex = 0, env, onClose, showStrip = true }
   const dragStart = useRef<{ x: number; y: number; px: number; py: number } | null>(null)
 
   const fitScale = useMemo(() => {
-    if (nat === null || box.w <= 0 || box.h <= 0) return 1
-    return Math.min(box.w / nat.w, box.h / nat.h, 1)
-  }, [nat, box])
+    if (size === null || box.w <= 0 || box.h <= 0) return 1
+    return Math.min(box.w / size.w, box.h / size.h, 1)
+  }, [size, box])
 
   // Follow the fit scale until the user takes over.
   useEffect(() => { if (!userScaled) setScale(fitScale) }, [fitScale, userScaled])
 
-  // Switching images resets the view (fit) so the next picture is fully visible;
-  // dimensions intentionally stay at the previous frame until the new one loads.
+  // Switching images resets the view (fit) so the next picture is fully visible.
+  // Dimensions come from dimCache synchronously, so the new frame is never hidden.
   useEffect(() => {
     setUserScaled(false)
     setPan({ x: 0, y: 0 })
@@ -312,11 +312,13 @@ export function Viewer({ items, startIndex = 0, env, onClose, showStrip = true }
   // A cached image may already be complete before React attaches onLoad.
   useEffect(() => {
     const el = imgRef.current
-    if (el === null || (loaded !== null && loaded.url === url)) return
-    if (el.complete && el.naturalWidth > 0 && el.naturalHeight > 0) {
-      setLoaded({ url, w: el.naturalWidth, h: el.naturalHeight })
+    if (dimCache.has(url)) return
+    if (el !== null && el.complete && el.naturalWidth > 0 && el.naturalHeight > 0) {
+      const dims = { w: el.naturalWidth, h: el.naturalHeight }
+      dimCache.set(url, dims)
+      setNat(dims)
     }
-  }, [loaded, url])
+  }, [url])
 
   // Measure the stage's usable box.
   useEffect(() => {
@@ -332,9 +334,7 @@ export function Viewer({ items, startIndex = 0, env, onClose, showStrip = true }
     return () => { ro.disconnect() }
   }, [])
 
-  // Remember and restore focus. Focus the stage container (not the × button):
-  // a focused button would suddenly show its theme-colored :focus-visible ring
-  // as soon as the user presses an arrow key to switch images.
+  // Remember and restore focus.
   useEffect(() => {
     restoreFocusRef.current = document.activeElement
     stageRef.current?.focus()
@@ -354,12 +354,18 @@ export function Viewer({ items, startIndex = 0, env, onClose, showStrip = true }
     setIdx((i) => ((i + delta) % items.length + items.length) % items.length)
   }, [items.length])
 
-  // Warm the neighbour frames so a switch is instant.
+  // Warm the neighbour frames so a switch is instant; record their dimensions
+  // without any decode() or extra DOM layer.
   useEffect(() => {
     if (!hasMany) return
     for (const d of [1, -1]) {
       const n = items[(idx + d + items.length) % items.length]
-      if (n?.url) { const im = new Image(); im.src = n.url }
+      if (n?.url === undefined || n.url === '' || dimCache.has(n.url)) continue
+      const im = new Image()
+      im.onload = () => {
+        if (im.naturalWidth > 0 && im.naturalHeight > 0) dimCache.set(n.url, { w: im.naturalWidth, h: im.naturalHeight })
+      }
+      im.src = n.url
     }
   }, [idx, items, hasMany])
 
@@ -370,8 +376,8 @@ export function Viewer({ items, startIndex = 0, env, onClose, showStrip = true }
     setScale((s) => clamp(s * factor, MIN_SCALE, MAX_SCALE))
   }, [])
 
-  const displayW = nat === null ? 0 : nat.w * scale
-  const displayH = nat === null ? 0 : nat.h * scale
+  const displayW = size === null ? 0 : size.w * scale
+  const displayH = size === null ? 0 : size.h * scale
   const canPan = box.w > 0 && (displayW > box.w + 0.5 || displayH > box.h + 0.5)
 
   // Clamp pan so the image cannot be dragged fully out of view.
@@ -497,24 +503,9 @@ export function Viewer({ items, startIndex = 0, env, onClose, showStrip = true }
     <div className="dsh-ilp-backdrop" role="dialog" aria-modal="true" aria-label={label}>
       <div className="dsh-ilp-stage" ref={stageRef} tabIndex={-1}>
         <div className="dsh-ilp-mask" onMouseDown={onClose} />
-        {nat === null && bufferUrl === null && (
+        {size === null && (
           <div className="dsh-ilp-state" style={{ position: 'absolute', inset: 0, zIndex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--dsw-alias-label-primary)' }}>
             <IconLoadingOutlineRegular size={22} className="dsh-ilp-spin" />
-          </div>
-        )}
-        {bufferUrl !== null && (
-          <div className="dsh-ilp-buffer" aria-hidden="true">
-            <img
-              className="dsh-ilp-img"
-              src={bufferUrl}
-              alt=""
-              draggable={false}
-              style={{
-                width: nat === null ? 'auto' : `${nat.w}px`,
-                height: nat === null ? 'auto' : `${nat.h}px`,
-                transform: `translate(${pan.x}px, ${pan.y}px) scale(${scale})`,
-              }}
-            />
           </div>
         )}
         <img
@@ -525,15 +516,19 @@ export function Viewer({ items, startIndex = 0, env, onClose, showStrip = true }
           alt={label}
           draggable={false}
           style={{
-            width: nat === null ? 'auto' : `${nat.w}px`,
-            height: nat === null ? 'auto' : `${nat.h}px`,
+            width: size === null ? 'auto' : `${size.w}px`,
+            height: size === null ? 'auto' : `${size.h}px`,
             transform: `translate(${pan.x}px, ${pan.y}px) scale(${scale})`,
-            opacity: current === null ? 0 : 1,
-            pointerEvents: current === null ? 'none' : undefined,
+            opacity: size === null ? 0 : 1,
+            pointerEvents: size === null ? 'none' : undefined,
           }}
           onLoad={(event) => {
             const el = event.currentTarget
-            if (el.naturalWidth > 0 && el.naturalHeight > 0) setLoaded({ url, w: el.naturalWidth, h: el.naturalHeight })
+            if (el.naturalWidth > 0 && el.naturalHeight > 0) {
+              const dims = { w: el.naturalWidth, h: el.naturalHeight }
+              dimCache.set(url, dims)
+              setNat(dims)
+            }
           }}
           onError={() => { /* keep spinner-free; the image simply stays sized */ }}
           onPointerDown={onPointerDown}
